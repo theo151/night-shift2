@@ -1,0 +1,81 @@
+using System; using System.Collections.Generic; using System.IO; using UnityEngine; using NightShift;
+public static class HarnessMain
+{
+    class M { public List<Vector3> V; public List<Color> C; public List<Vector2> U; public List<int> T; public string n; }
+    static readonly List<M> meshes = new();
+    static void Grab(Mk m, string n) { if (m.V.Count == 0) return; meshes.Add(new M { V = new(m.V), C = new(m.Cl), U = new(m.U), T = new(m.T), n = n }); }
+    public static void Main(string[] a)
+    {
+        if (a.Length > 0 && a[0] == "audio")
+        {
+            var c = Sfx.Music(); var d = c.data; double sum = 0; float mx = 0; foreach (var v in d) { sum += v * v; mx = Math.Max(mx, Math.Abs(v)); if (float.IsNaN(v)) { Console.WriteLine("NaN!"); break; } }
+            Console.WriteLine($"music samples {d.Length} rms {Math.Sqrt(sum / d.Length):0.000} peak {mx:0.000}");
+            using var w = new BinaryWriter(File.Create("/tmp/ns/music.wav")); int n = d.Length;
+            w.Write("RIFF".ToCharArray()); w.Write(36 + n * 2); w.Write("WAVEfmt ".ToCharArray()); w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(22050); w.Write(44100); w.Write((short)2); w.Write((short)16); w.Write("data".ToCharArray()); w.Write(n * 2);
+            foreach (var v in d) w.Write((short)(Math.Clamp(v, -1, 1) * 32000));
+            return;
+        }
+        if (a.Length > 0 && a[0] == "faces")
+        {
+            var ids = new List<string> { "moss", "kiki", "vell", "nana", "soo", "salesman", "halcyon", "juno" };
+            using var w = new BinaryWriter(File.Create("/tmp/ns/faces.raw"));
+            var rr = new Rng(5);
+            for (int k = 0; k < 16; k++)
+            {
+                var t = k < ids.Count ? Crew.PortraitOf(ids[k]) : Crew.Face(Look.Random(rr), "", "", 100 + k);
+                foreach (var c in t.data) { w.Write(c.r); w.Write(c.g); w.Write(c.b); }
+            }
+            return;
+        }
+        string theme = a.Length > 0 ? a[0] : "market"; int seed = a.Length > 1 ? int.Parse(a[1]) : 7; string mood = a.Length > 2 ? a[2] : "dusk";
+        int fi = a.Length > 3 ? int.Parse(a[3]) : 2, fj = a.Length > 4 ? int.Parse(a[4]) : 2; string outp = a.Length > 5 ? a[5] : "/tmp/ns/scene.bin";
+        Mk.onBuild = Grab;
+        LightPool.Create(); City.Create();
+        Vector3 focus;
+        if (theme == "garage") { Garage.Create(); focus = Garage.O + new Vector3(0, 1.2f, 0); var car = new Mk(); car.At(Garage.O + new Vector3(0, .32f + .9f, 0), 200); CarMesh.Body(car, Chassis.All[0]); Wheels(car, Garage.O + new Vector3(0, .32f + .9f, 0), 200); Grab(car, "car");
+            var cm = new Mk(); Vector3[] spots = { new(-4.5f, 0, -3), new(4.6f, 0, -2), new(-3.5f, 0, 4), new(5.5f, 0, 5.5f), new(0, 0, 6.5f) }; float[] yaws = { 130, 210, 160, 230, 190 };
+            for (int k = 0; k < 5; k++) Crew.All[k].look.Draw(cm, Garage.O + spots[k], yaws[k], 0, k == 0 ? 1 : 0); Grab(cm, "crew"); }
+        else if (theme == "spire") { Spire.Build(seed); focus = Spire.Center + new Vector3(0, 0, -40); }
+        else
+        {
+            City.I.Build(Theme.Get(theme), seed);
+            if (fi == -99) { fi = -City.I.deckI; fj = City.I.deckJ; }
+            focus = fi < 0 ? City.Node(-fi, fj) + new Vector3(-6, 0, -12) : City.Node(fi, fj) + new Vector3(City.P * .5f, 0, 0); if (fi < 0) fi = -fi;
+            var r = new Rng(seed + 1);
+            // the player's cab drifting through, traffic, people, a fare waving, a drone
+            var pc = focus + new Vector3(-6, .9f, -5.5f); var car = new Mk(); car.At(pc, 75); CarMesh.Body(car, Chassis.All[0]); Wheels(car, pc, 75); Grab(car, "car");
+            for (int k = 0; k < 4; k++) { var t = new Mk(); var tp = focus + new Vector3(r.R(-20, 20), .92f, k % 2 == 0 ? 5.5f : -5.5f); t.At(tp, k % 2 == 0 ? -90 : 90); Traffic.Shape(t, r.I(0, 8)); Grab(t, "traffic"); }
+            for (int k = 0; k < 4; k++) { var t = new Mk(); var tp = City.Node(fi + 1, fj) + new Vector3(k % 2 == 0 ? 5.5f : -5.5f, .92f, r.R(10, 30)); t.At(tp, k % 2 == 0 ? 180 : 0); Traffic.Shape(t, r.I(0, 8)); Grab(t, "traffic"); }
+            var pm = new Mk();
+            for (int k = 0; k < 26; k++) { var pp = focus + new Vector3(r.R(-26, 26), City.SW, r.Pick(new[] { -12.2f, -13.4f, 12.2f, 13.4f }) + r.R(-.4f, .4f)); Look.Random(r).Draw(pm, pp, r.R(0, 360), r.R(0, 6)); }
+            Look.Random(r).Draw(pm, focus + new Vector3(10, City.SW, -8.6f), 180, 0, 1);
+            Grab(pm, "peds");
+        }
+        // write
+        Directory.CreateDirectory("/tmp/ns");
+        using (var w = new BinaryWriter(File.Create(outp)))
+        {
+            w.Write(meshes.Count);
+            foreach (var m in meshes)
+            {
+                w.Write(m.V.Count); w.Write(m.T.Count);
+                for (int i = 0; i < m.V.Count; i++) { var v = m.V[i]; var c = m.C[i]; var u = m.U[i]; w.Write(v.x); w.Write(v.y); w.Write(v.z); w.Write(c.r); w.Write(c.g); w.Write(c.b); w.Write(c.a); w.Write(u.x); w.Write(u.y); }
+                foreach (var t in m.T) w.Write(t);
+            }
+            var L = LightPool.I.lights; w.Write(L.Count);
+            foreach (var l in L) { w.Write(l.p.x); w.Write(l.p.y); w.Write(l.p.z); w.Write(l.c.r); w.Write(l.c.g); w.Write(l.c.b); w.Write(l.range); w.Write(l.i); }
+            var md = Sky.Moods[mood]; w.Write(focus.x); w.Write(focus.y); w.Write(focus.z);
+            foreach (var s in new[] { md.sun, md.sky, md.ground, md.shadow, md.fog, md.lift, md.grade }) w.Write(s);
+            foreach (var f in new[] { md.sunI, md.sunYaw, md.sunPitch, md.fogStart, md.fogRange, md.mist, md.mistH, md.sat, md.rain, md.neon, md.levels, md.glow }) w.Write(f);
+        }
+        var px = Atlas.Pixels; var bytes = new byte[px.Length * 4]; for (int i = 0; i < px.Length; i++) { bytes[i * 4] = px[i].r; bytes[i * 4 + 1] = px[i].g; bytes[i * 4 + 2] = px[i].b; bytes[i * 4 + 3] = px[i].a; }
+        File.WriteAllBytes("/tmp/ns/atlas.raw", bytes);
+        long nv = 0; var by = new Dictionary<string, long>(); foreach (var m in meshes) { nv += m.V.Count; by.TryGetValue(m.n, out var q); by[m.n] = q + m.V.Count; } foreach (var kv in by) Console.Write(kv.Key + ":" + kv.Value / 1000 + "k ");
+        Console.WriteLine($"{theme}: meshes {meshes.Count}, verts {nv}, lights {LightPool.I.lights.Count}, props {City.I.props.Count}, curbs {City.I.curbs.Count}");
+    }
+    static void Wheels(Mk car, Vector3 p, float yaw)
+    {
+        var x = new[] { -.84f, .84f, -.84f, .84f }; var z = new[] { 1.32f, 1.32f, -1.28f, -1.28f };
+        for (int i = 0; i < 4; i++) { car.At(p, yaw); car.CylX(new Vector3(x[i], -.55f, z[i]), .37f, .32f, 8, C.Hex("1a1820"), C.Hex("8a8aa0")); }
+    }
+}
